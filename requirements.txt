@@ -4,6 +4,6 @@ uvicorn[standard]
 pydantic
 numpy>=2.3.3
 pandas>=2.3.3
-scikit-learn>=1.7.2
+scikit-learn==1.6.1
 xgboost
 joblib
