@@ -21,6 +21,28 @@
   const apiDot = document.getElementById("apiDot");
   const apiStatusText = document.getElementById("apiStatusText");
 
+  const explainSummary = document.getElementById("explainSummary");
+  const explainLegend = document.getElementById("explainLegend");
+  const explainList = document.getElementById("explainList");
+  const explainNote = document.getElementById("explainNote");
+
+  const FEATURE_LABELS = {
+    person_age: "Age",
+    person_income: "Annual income",
+    person_home_ownership: "Home ownership",
+    person_emp_length: "Employment length",
+    loan_intent: "Purpose",
+    loan_grade: "Loan grade",
+    loan_amnt: "Loan amount",
+    loan_int_rate: "Interest rate",
+    loan_percent_income: "Loan as % of income",
+    cb_person_default_on_file: "Prior default on file",
+    cb_person_cred_hist_length: "Credit history length",
+  };
+
+  // Only the latest submission may draw its explanation.
+  let latestRequest = 0;
+
   const GAUGE_CIRCUMFERENCE = 540.35; // 2 * PI * 86, matches CSS
 
   // ---------- Auto-calculate loan-to-income ratio ----------
@@ -120,11 +142,103 @@
     factResult.textContent = data.Result;
   }
 
+  // ---------- SHAP explanation ----------
+  // The value as the user sees it in the form.
+  function displayValue(feature, payload) {
+    const input = document.getElementById(feature);
+    if (input.tagName === "SELECT") {
+      return [...input.options].find((o) => o.value === payload[feature]).text;
+    }
+    const value = payload[feature];
+    if (feature === "person_income" || feature === "loan_amnt") {
+      return `₹${value.toLocaleString("en-IN")}`;
+    }
+    if (feature === "loan_int_rate") return `${value}%`;
+    if (feature === "loan_percent_income") return `${Math.round(value * 100)}%`;
+    return `${value} years`;
+  }
+
+  function span(className, text) {
+    const el = document.createElement("span");
+    el.className = className;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+
+  function resetExplanation(message) {
+    explainSummary.textContent = message;
+    explainList.replaceChildren();
+    explainLegend.hidden = true;
+    explainNote.hidden = true;
+  }
+
+  function renderExplanation(data, payload) {
+    const total = data.contributions.reduce((sum, c) => sum + c.contribution, data.base_value);
+    const largest = Math.max(...data.contributions.map((c) => Math.abs(c.contribution)));
+
+    explainSummary.textContent =
+      `An average applicant scores ${(data.base_value * 100).toFixed(1)}%. ` +
+      `The factors below move this applicant to ${(total * 100).toFixed(1)}%.`;
+
+    explainList.replaceChildren(
+      ...data.contributions.map((c) => {
+        const points = c.contribution * 100;
+        const rounded = Math.abs(points).toFixed(1);
+        const direction = rounded === "0.0" ? "flat" : points > 0 ? "up" : "down";
+        const sign = { up: "+", down: "−", flat: "" }[direction];
+
+        const item = document.createElement("li");
+        item.className = `factor factor--${direction}`;
+
+        const name = span("factor__name", FEATURE_LABELS[c.feature]);
+        name.append(span("factor__value", displayValue(c.feature, payload)));
+
+        const track = span("factor__track");
+        track.setAttribute("aria-hidden", "true");
+        const bar = span("factor__bar");
+        bar.style.width = `${largest ? (Math.abs(c.contribution) / largest) * 50 : 0}%`;
+        track.append(bar);
+
+        const effect = span("factor__points", `${sign}${rounded}`);
+        effect.setAttribute(
+          "aria-label",
+          direction === "flat"
+            ? "no noticeable effect"
+            : `${direction === "up" ? "raises" : "lowers"} risk by ${rounded} points`
+        );
+
+        item.append(name, track, effect);
+        return item;
+      })
+    );
+
+    explainLegend.hidden = false;
+    explainNote.hidden = false;
+  }
+
+  async function loadExplanation(payload, requestId) {
+    try {
+      const res = await fetch("/explain", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (requestId === latestRequest) renderExplanation(data, payload);
+    } catch (err) {
+      if (requestId === latestRequest) {
+        resetExplanation(`The explanation could not be loaded (${err.message}). The verdict above still stands.`);
+      }
+    }
+  }
+
   // ---------- Submit ----------
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     clearError();
     setLoading(true);
+    const requestId = ++latestRequest;
 
     const payload = {
       person_age: parseInt(document.getElementById("person_age").value, 10),
@@ -154,7 +268,9 @@
       }
 
       const data = await res.json();
+      resetExplanation("Working out what drove this result…");
       renderVerdict(data);
+      loadExplanation(payload, requestId);
     } catch (err) {
       showError(`Could not reach the ledger. ${err.message || "Check the service is running."}`);
     } finally {

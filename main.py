@@ -5,14 +5,17 @@ import joblib
 from contextlib import asynccontextmanager
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from explain import explain, load_background
 
 ml_model = {} #{"model":"credit_risk_model.pkl"}
+
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ml_model['model'] = joblib.load('credit_risk_model.pkl')
     ml_model['threshold'] = joblib.load('best_threshold.pkl')
+    ml_model['background'] = load_background()
 
     yield
 
@@ -51,5 +54,12 @@ def predict(data : LoanApplication):
         "threshold": ml_model["threshold"],
         "Result": "High Risk" if prediction == 1 else "Low Risk"
     }
+
+# Separate from /predict because SHAP is slower, so the verdict shows first.
+@app.post('/explain')
+def explain_prediction(data : LoanApplication):
+    input_df = pd.DataFrame([data.dict()])
+
+    return explain(ml_model['model'], ml_model['background'], input_df)
 
 app.mount("/", StaticFiles(directory="static", html=True), name="static")

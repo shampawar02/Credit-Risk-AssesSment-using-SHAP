@@ -202,6 +202,17 @@
       </div>
 
     </div>
+
+    <div class="explain" id="explain">
+      <h2 class="explain__title">Why this result</h2>
+      <p class="explain__summary" id="explainSummary"></p>
+      <div class="explain__legend" id="explainLegend" hidden>
+        <span class="explain__key explain__key--down">← lowers risk</span>
+        <span class="explain__key explain__key--up">raises risk →</span>
+      </div>
+      <ul class="explain__list" id="explainList"></ul>
+      <p class="explain__note" id="explainNote" hidden>SHAP values, in percentage points of default probability, measured against 100 sample applicants. They describe how the model behaves, not what causes a default.</p>
+    </div>
   </section>
 
   <footer class="foot">
