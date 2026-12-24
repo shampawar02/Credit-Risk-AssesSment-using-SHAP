@@ -1,3 +1,6 @@
+
+"""Optimized SHAP explanations for credit risk model."""
+
 import numpy as np
 import pandas as pd
 import shap
@@ -16,56 +19,77 @@ def load_background(path="credit_risk_dataset.csv", size=100):
     df = pd.read_csv(path).drop_duplicates()
 
     df = df[df["person_age"].between(18, 100)]
+
     df = df[
         (df["person_emp_length"] <= df["person_age"])
         & (df["person_emp_length"] <= 60)
     ]
+
     df = df[df["loan_amnt"] > 0]
 
     X = df.drop(columns="loan_status")
     y = df["loan_status"]
 
     X_train, _, _, _ = train_test_split(
-        X, y,
+        X,
+        y,
         test_size=0.2,
         random_state=42,
         stratify=y
     )
 
     return X_train.sample(
-        size, random_state=42
+        size,
+        random_state=42
     ).reset_index(drop=True)
 
 
-def build_explainer(model, background):
+def explain(model, background, applicant):
 
-    columns = list(background.columns)
+    columns = list(applicant.columns)
 
-    # Use a smaller background sample for faster explanations
+    data = pd.concat(
+        [applicant, background[columns]],
+        ignore_index=True
+    )
+
+    # Encode categorical features
+    categories = {}
+
+    for col in CATEGORICAL:
+        codes, categories[col] = pd.factorize(data[col])
+        data[col] = codes
+
+    matrix = data.to_numpy(dtype=float)
+
+    def predict(rows):
+
+        frame = pd.DataFrame(rows, columns=columns)
+
+        for col in CATEGORICAL:
+            frame[col] = np.asarray(categories[col])[
+                frame[col].astype(int)
+            ]
+
+        return model.predict_proba(frame)[:, 1]
+
+    # Smaller background for faster explanations
     masker = shap.maskers.Independent(
-        background[columns],
+        matrix[1:],
         max_samples=20
     )
 
-    def predict(rows):
-        frame = pd.DataFrame(rows, columns=columns)
-        return model.predict_proba(frame)[:, 1]
-
+    # Faster approximate SHAP explainer
     explainer = shap.PermutationExplainer(
         predict,
         masker
     )
 
-    return explainer
-
-
-def explain(explainer, applicant):
-
-    # Five permutations for a balance of speed and stability
-    max_evals = (2 * len(applicant.columns) + 1) * 5
+    # 5 permutations for 11 features = 115 evaluations
+    max_evals = (2 * len(columns) + 1) * 5
 
     result = explainer(
-        applicant,
+        matrix[:1],
         max_evals=max_evals
     )
 
@@ -75,7 +99,7 @@ def explain(explainer, applicant):
             "contribution": float(value)
         }
         for col, value in zip(
-            applicant.columns,
+            columns,
             result.values[0]
         )
     ]
